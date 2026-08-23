@@ -31,6 +31,13 @@ struct Mem
     Byte& operator[](u32 Address) { // write 1 byte into memory
         return Data[Address]; // return reference to the written part of memory
     }
+
+    void WriteWord(u32 Cycles, Word Value, u32 Address)
+    {
+        Data[Address] = Value & 0xFF;
+        Data[Address + 1] = (Value >> 8);
+        Cycles -= 2;
+    }
 };
 
 struct CPU
@@ -70,15 +77,39 @@ struct CPU
         return Data;
     }
 
-    Byte ReadByte(u32 ZeroPageAddress, u32& Cycles, Mem& memory)
+    Byte ReadByte(u32& Cycles, u32 Address, Mem& memory)
     {
-        Byte Data = memory[ZeroPageAddress];
+        Byte Data = memory[Address];
         Cycles--;
         return Data;
     }
 
+    Word FetchWord(u32& Cycles, Mem& memory)
+    {
+        Word Data = memory[PC];
+        PC++;
+
+        Data |= (memory[PC] << 8);
+        PC++;
+        Cycles -= 2;
+        return Data;
+
+        // if you want to handle endianness
+        // you would have to swap bytes here
+        // if ( PLATFORM_BIG_ENDIAN )
+        // SwapBytesInWord(Data)
+    }
+
     static constexpr Byte INS_LDA_IM = 0xA9; // immediate addressing mode
     static constexpr Byte INS_LDA_ZP = 0xA5; // zero page addressing mode
+    static constexpr Byte INS_LDA_ZPX = 0xB5;
+    static constexpr Byte INS_JSR = 0x20; // jump to subroutine instruction
+
+    void LDASetStatus()
+    {
+        Z = (A == 0);
+        N = (A & 0b10000000) > 0;
+    }
 
     void Execute(u32 Cycles, Mem& memory)
     {
@@ -91,15 +122,34 @@ struct CPU
             {
                 Byte Value = FetchByte(Cycles, memory);
                 A = Value;
-                Z = (A == 0); // set zero flag if A = 0
-                N = (A & 0b10000000) > 0; // set negative flag if bit of A is set
+                LDASetStatus();
             } break;
 
             case INS_LDA_ZP:
             {
                 Byte ZeroPageAddress = FetchByte(Cycles, memory);
-                A = ReadByte(ZeroPageAddress, Cycles, memory);
-            }
+                A = ReadByte(Cycles, ZeroPageAddress, memory);
+            } break;
+
+            case INS_LDA_ZPX:
+            {
+                Byte ZeroPageAddress = FetchByte(Cycles, memory);
+                ZeroPageAddress += X;
+                Cycles--;
+                A = ReadByte(Cycles, ZeroPageAddress, memory);
+                LDASetStatus();
+            } break;
+
+            case INS_JSR:
+            {
+                // the JSR instruction pushes the address (minus one)
+                // of the return point on to the stack and then sets the PC to the target memory address;
+                Word SubRoutineAddress = FetchWord(Cycles, memory);
+                memory.WriteWord(PC - 1, SP, Cycles);
+                SP++;
+                PC = SubRoutineAddress;
+                Cycles--;
+            } break;
 
             default:
             {
@@ -117,9 +167,9 @@ int main()
     CPU cpu;
     cpu.Reset(mem);
 
-    mem[0xFFFC] = CPU::INS_LDA_IM;
+    mem[0xFFFC] = CPU::INS_LDA_ZP;
     mem[0xFFFD] = 0x42;
-
-    cpu.Execute(2, mem);
+    mem[0x0042] = 0x84;
+    cpu.Execute(3, mem);
     return 0;
 }
